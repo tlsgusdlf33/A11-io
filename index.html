@@ -1,0 +1,50 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A11 자산 플래너</title><meta name="description" content="고정지출 대비 통장 잔고로 몇 개월 버틸 수 있는지 계산하고 카카오톡으로 받아보세요. 설치 없이 구글 시트로.">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX" crossorigin="anonymous"></script>
+<style>:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--ac:#2f6fed;--card:#f4f6fa}@media(prefers-color-scheme:dark){:root{--bg:#121417;--fg:#eee;--mut:#9aa;--card:#1d2127}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif}main{max-width:720px;margin:auto;padding:16px}
+.c{background:var(--card);border-radius:12px;padding:16px;margin:16px 0}input{width:100%;box-sizing:border-box;padding:8px;margin:4px 0}
+.btn{display:inline-block;background:var(--ac);color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none}small{color:var(--mut)}#r{font-size:22px;font-weight:700}.c p[id^=r]{font-weight:700}</style></head>
+<body><main><h1>A11 자산 플래너</h1><p>내 통장 잔고로 고정지출을 <b>몇 개월</b> 버틸 수 있을까? 설치 없이 구글 시트 + 카카오톡 알림.</p>
+<div class="c"><h2>빠른 계산</h2><label>통장 잔고 합계(원)<input id="b" type="number" value="8000000"></label>
+<label>월 고정지출 합계(원)<input id="e" type="number" value="630000"></label><p id="r"></p></div>
+<div class="c"><h2>연말정산 카드 공제 추정</h2><label>총급여(원)<input id="sal" type="number" value="50000000"></label>
+<label>신용카드 사용액(원)<input id="cc" type="number" value="10000000"></label>
+<label>체크카드·현금영수증 사용액(원)<input id="dc" type="number" value="3000000"></label><p id="rc"></p>
+<small>문턱 총급여 25%, 신용 15%·체크/현금 30%, 한도 300만/250만원 기준 추정입니다. 공식 안내를 확인하세요.</small></div>
+<div class="c"><h2>고향사랑기부 실부담 추정</h2><label>기부액(원)<input id="hd" type="number" value="100000"></label>
+<label>답례품 실가치(원)<input id="hg" type="number" value="30000"></label><p id="rh"></p>
+<small>10만원까지 전액, 초과분 16.5% 세액공제, 답례품 기부액 30% 한도 기준 추정입니다.</small></div>
+<div class="c"><h2>비상금 적정액</h2><label>월 고정지출(원)<input id="ef" type="number" value="630000"></label>
+<label>목표 개월수<input id="em" type="number" value="6"></label>
+<label>파킹통장 잔액(원)<input id="eb" type="number" value="3000000"></label><p id="re"></p></div>
+<div class="c"><h2>대출 대환 비교 추정</h2><label>대출잔액(원)<input id="lb" type="number" value="100000000"></label>
+<label>현재 연이율(%)<input id="lr" type="number" step="0.1" value="4.5"></label>
+<label>타행 연이율(%)<input id="ln" type="number" step="0.1" value="3.9"></label>
+<label>남은 기간(개월)<input id="lm" type="number" value="240"></label>
+<label>대환 비용(원)<input id="lf" type="number" value="500000"></label><p id="rl"></p>
+<small>원리금균등 가정 추정입니다. 소득·신용이 좋아졌다면 금리인하요구권도 은행에 문의하세요.</small></div>
+<ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-XXXXXXXXXXXXXXXX" data-ad-slot="0000000000" data-ad-format="auto" data-full-width-responsive="true"></ins>
+<div class="c"><h2>시작하기 (3분)</h2><ol><li><a class="btn" href="https://docs.google.com/spreadsheets/d/TEMPLATE_SHEET_ID/copy">템플릿 시트 복사</a></li>
+<li>시트 메뉴 <b>A11 → ① 초기 설정</b> (권한 허용)</li><li><b>A11 → ② 카카오 연결</b></li><li>고정지출·계좌 잔고 입력 → 잔고가 바뀌면 카톡으로 알림</li></ol>
+<small>계좌·지출 데이터는 본인 구글 시트에만 저장됩니다. 카톡 문구만 전송됩니다. <a href="privacy.html">개인정보처리방침</a> · <a href="https://github.com/tlsgusdlf33/A11-io/tree/main/gas">시트 스크립트 소스</a></small></div>
+</main><script>(adsbygoogle=window.adsbygoogle||[]).push({});
+const f=()=>{const b=+document.getElementById('b').value,e=+document.getElementById('e').value;document.getElementById('r').textContent=e>0?`약 ${(Math.floor(b/e*10)/10)}개월 버틸 수 있어요`:'지출을 입력하세요'};
+document.querySelectorAll('input').forEach(i=>i.oninput=f);f();
+const W=n=>Math.round(n).toLocaleString('ko-KR')+'원',V=id=>+document.getElementById(id).value||0;
+const calcAll=()=>{
+ const sal=V('sal'),cc=V('cc'),dc=V('dc'),th=sal*0.25;
+ const overCc=Math.max(0,cc-th),overDc=Math.max(0,dc-Math.max(0,th-cc));
+ const limit=sal<=0?0:Math.min(sal<=70000000?3000000:2500000,sal*0.2);
+ const ded=Math.min(overCc*0.15+overDc*0.3,limit),remain=Math.max(0,th-cc-dc);
+ document.getElementById('rc').textContent=sal<=0?'총급여를 입력하세요':`예상 소득공제 ${W(ded)} (한도 ${W(limit)})`+(remain>0?`, 문턱까지 ${W(remain)} 남음. 문턱 이후엔 체크·현금(30%)이 유리해요`:', 문턱을 넘겼어요. 체크·현금(30%)이 유리해요');
+ const hd=V('hd'),hg=Math.min(V('hg'),hd*0.3),credit=Math.min(hd,100000)+Math.max(0,hd-100000)*0.165;
+ document.getElementById('rh').textContent=`세액공제 예상 ${W(credit)}, 실부담 추정 ${W(hd-credit-hg)}`;
+ const target=V('ef')*V('em'),diff=V('eb')-target;
+ document.getElementById('re').textContent=V('ef')<=0?'월 고정지출을 입력하세요':`적정 비상금 ${W(target)}, ${diff>=0?'여유 '+W(diff):'부족 '+W(-diff)}`;
+ const pay=(b,r,m)=>{r=r/100/12;return b<=0||m<=0?0:(r<=0?b/m:b*r/(1-Math.pow(1+r,-m)))};
+ const cur=pay(V('lb'),V('lr'),V('lm')),nxt=pay(V('lb'),V('ln'),V('lm')),save=cur-nxt;
+ document.getElementById('rl').textContent=`월상환 ${W(cur)} → ${W(nxt)}, 월 절감 ${W(save)}, 총 절감 추정 ${W(save*V('lm')-V('lf'))}`;
+};
+document.querySelectorAll('input').forEach(i=>i.addEventListener('input',calcAll));calcAll();
+</script></body></html>
