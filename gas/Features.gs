@@ -155,8 +155,15 @@ function upcomingExpenses_(expenses, fromDate, days) {
     const amount = clamp0_(e.amount), cycle = Math.max(1, Math.round(num_(e.cycleMonths)) || 1);
     const payDay = Math.min(31, Math.max(1, Math.round(num_(e.payDay)) || 1));
     if (amount <= 0) return;
-    // 이번 달 결제일(말일 보정)부터 cycle개월 간격으로 전진
+    // 기준월(anchorMonth, 1~12)이 있으면 그 달을 기점으로 cycle개월 간격(연납 보험 등).
+    // 없으면 이번 달 기점(주기 2개월 이상이면 실제 결제월과 어긋날 수 있음).
+    const anchor = Math.round(num_(e.anchorMonth));
     let y = from.getFullYear(), m = from.getMonth();
+    if (anchor >= 1 && anchor <= 12) {
+      m = anchor - 1;
+      while (new Date(y, m + cycle, 1) <= from) { m += cycle; y += Math.floor(m / 12); m = m % 12; }
+      while (new Date(y, m, 1) > from) { m -= cycle; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; }
+    }
     for (let i = 0; i < 40; i++) {
       const lastDay = new Date(y, m + 1, 0).getDate();
       const d = new Date(y, m, Math.min(payDay, lastDay));
@@ -246,7 +253,9 @@ function setResult_(sh, label, value) {
   if (r) sh.getRange(r, 2).setValue(value);
 }
 function totalBalance_() {
-  const v = SpreadsheetApp.getActive().getSheetByName(S.ACC).getDataRange().getValues().slice(1);
+  const accSh = SpreadsheetApp.getActive().getSheetByName(S.ACC);
+  if (!accSh) return 0;
+  const v = accSh.getDataRange().getValues().slice(1);
   return v.reduce((s, r) => s + (r[0] ? num_(r[2]) : 0), 0);
 }
 function monthlyFixed_() {
@@ -431,7 +440,8 @@ function refreshEmergency_() {
   const sh = SpreadsheetApp.getActive().getSheetByName(FS.EMG);
   if (!sh) return null;
   const accName = String(getInput_(sh, '파킹통장 계좌명', '') || '');
-  const acc = SpreadsheetApp.getActive().getSheetByName(S.ACC).getDataRange().getValues().slice(1);
+  const accSh = SpreadsheetApp.getActive().getSheetByName(S.ACC);
+  const acc = accSh ? accSh.getDataRange().getValues().slice(1) : [];
   const row = acc.filter(r => String(r[0]) === accName)[0];
   const parking = row ? num_(row[2]) : 0;
   const r = calcEmergencyFund_(monthlyFixed_(), getInput_(sh, '목표 개월수', 0), parking);
@@ -449,8 +459,9 @@ function refreshCalendar_() {
   const ss = SpreadsheetApp.getActive();
   const sh = ss.getSheetByName(FS.CAL);
   if (!sh) return null;
-  const exp = ss.getSheetByName(S.EXP).getDataRange().getValues().slice(1)
-    .filter(r => r[0]).map(r => ({ name: r[0], amount: r[1], cycleMonths: r[2], payDay: r[3], account: r[4] }));
+  const expSh = ss.getSheetByName(S.EXP);
+  const exp = (expSh ? expSh.getDataRange().getValues().slice(1) : [])
+    .filter(r => r[0]).map(r => ({ name: r[0], amount: r[1], cycleMonths: r[2], payDay: r[3], account: r[4], anchorMonth: r[6] }));
   const list = upcomingExpenses_(exp, new Date(), 30);
   const total30 = list.reduce((s, o) => s + o.amount, 0);
   const bal = totalBalance_();
@@ -497,7 +508,11 @@ function recordNetWorthSnapshot(debt) {
   for (let i = 1; i < v.length; i++) {
     if (!v[i][0]) continue;
     lastDebt = num_(v[i][2]);
-    if (String(v[i][0]) === month) rowIdx = i + 1;
+    // 시트가 '2026-12'를 날짜로 바꿔 저장했을 수 있어 Date/문자열 모두 yyyy-MM으로 정규화
+    const cellMonth = v[i][0] instanceof Date
+      ? Utilities.formatDate(v[i][0], 'Asia/Seoul', 'yyyy-MM')
+      : String(v[i][0]).trim().slice(0, 7);
+    if (cellMonth === month) rowIdx = i + 1;
     else prevNet = num_(v[i][3]);
   }
   const r = calcNetWorth_(totalBalance_(), debt === undefined ? lastDebt : debt, prevNet);
@@ -533,11 +548,11 @@ function featureDailyCheck() {
   if (now.getMonth() === 11 && [1, 15, 25, 30].indexOf(now.getDate()) >= 0) {
     const r = refreshTaxSheet_();
     if (r && r.ye.remaining > 0) {
-      kakao_('[연말 점검] 마감까지 ' + r.ye.daysLeft + '일, 체크리스트 ' + r.ye.remaining + '개 남았어요.\n' + r.card.advice);
+      notify_('[연말 점검] 마감까지 ' + r.ye.daysLeft + '일, 체크리스트 ' + r.ye.remaining + '개 남았어요.\n' + r.card.advice);
     }
   }
   if (now.getDay() === 1) {
     const c = refreshCalendar_();
-    if (c && c.short) kakao_('[잔고 부족 경고] 향후 30일 고정지출 ' + won(c.total30) + ' > 총잔고 ' + won(c.bal));
+    if (c && c.short) notify_('[잔고 부족 경고] 향후 30일 고정지출 ' + won(c.total30) + ' > 총잔고 ' + won(c.bal));
   }
 }

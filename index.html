@@ -32,13 +32,20 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-
 <label>대환 비용(원)<input id="lf" type="number" value="500000"></label><p id="rl"></p>
 <small>원리금균등 가정 추정입니다. 소득·신용이 좋아졌다면 금리인하요구권도 은행에 문의하세요.</small></div>
 <ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-XXXXXXXXXXXXXXXX" data-ad-slot="0000000000" data-ad-format="auto" data-full-width-responsive="true"></ins>
-<div class="c"><h2>시작하기 (3분)</h2><ol><li><a class="btn" href="https://docs.google.com/spreadsheets/d/TEMPLATE_SHEET_ID/copy">템플릿 시트 복사</a></li>
+<div class="c"><h2>시작하기 (3분)</h2><ol><li><a class="btn" id="tpl" href="https://docs.google.com/spreadsheets/d/TEMPLATE_SHEET_ID/copy">템플릿 시트 복사</a> <small id="tplnote"></small></li>
 <li>시트 메뉴 <b>A11 → ① 초기 설정</b> (권한 허용)</li><li><b>A11 → ② 카카오 연결</b></li><li>고정지출·계좌 잔고 입력 → 잔고가 바뀌면 카톡으로 알림</li></ol>
 <small>계좌·지출 데이터는 본인 구글 시트에만 저장됩니다. 카톡 문구만 전송됩니다. <a href="privacy.html">개인정보처리방침</a> · <a href="https://github.com/tlsgusdlf33/A11-io/tree/main/gas">시트 스크립트 소스</a></small></div>
-</main><script>(adsbygoogle=window.adsbygoogle||[]).push({});
-const f=()=>{const b=+document.getElementById('b').value,e=+document.getElementById('e').value;document.getElementById('r').textContent=e>0?`약 ${(Math.floor(b/e*10)/10)}개월 버틸 수 있어요`:'지출을 입력하세요'};
+</main><script>
+// 자리표시자 상태에서는 광고 호출과 깨진 템플릿 링크를 막는다(docs/sheet-launch.md 순서로 교체).
+const adIns=document.querySelector('.adsbygoogle');
+if(adIns&&adIns.dataset.adClient.indexOf('XXXX')<0){(adsbygoogle=window.adsbygoogle||[]).push({});}
+else if(adIns){adIns.style.display='none';}
+const tpl=document.getElementById('tpl');
+if(tpl&&tpl.href.indexOf('TEMPLATE_SHEET_ID')>=0){tpl.removeAttribute('href');tpl.style.opacity='.55';
+ document.getElementById('tplnote').textContent='템플릿 준비 중입니다. 계산기는 바로 쓸 수 있어요.';}
+const f=()=>{const b=Math.max(0,+document.getElementById('b').value||0),e=Math.max(0,+document.getElementById('e').value||0);document.getElementById('r').textContent=e>0?`약 ${(Math.floor(b/e*10)/10)}개월 버틸 수 있어요`:'지출을 입력하세요'};
 document.querySelectorAll('input').forEach(i=>i.oninput=f);f();
-const W=n=>Math.round(n).toLocaleString('ko-KR')+'원',V=id=>+document.getElementById(id).value||0;
+const W=n=>Math.round(n).toLocaleString('ko-KR')+'원',V=id=>Math.max(0,+document.getElementById(id).value||0);
 const calcAll=()=>{
  const sal=V('sal'),yr=V('yr')>=2026?2026:2025,kid=Math.min(2,V('kid')),low=sal<=70000000,th=sal*0.25;
  const cats=[['신용카드',V('cc'),0.15,false],['체크카드',V('dc'),0.3,false],['현금영수증',V('cash'),0.3,false],
