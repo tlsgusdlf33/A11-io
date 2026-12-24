@@ -58,6 +58,25 @@ jobs:
           gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
           ls -la app/build/outputs/apk/debug app/build/outputs/bundle/release
 
+      - name: KVM 활성화 (에뮬레이터 가속)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # 릴리스 전에 에뮬레이터에서 실제로 설치·실행해 화면과 입력을 검증한다.
+      # 실패하면 여기서 빌드가 실패해 릴리스가 올라가지 않는다.
+      # 스크린샷은 공개 아티팩트로 올리지 않고, 실패 시 UI 텍스트만 로그에 남긴다.
+      - name: 에뮬레이터 실행 테스트
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash private/android/ci/emulator-test.sh private/android/app/build/outputs/apk/debug/app-debug.apk
+
       - name: 버전 파일명으로 정리
         id: pkg
         run: |
