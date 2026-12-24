@@ -1,0 +1,111 @@
+# A11 자산관리 안드로이드 빌드 워크플로 (준비본)
+# 주간 점검 날짜: 2026-12-24
+#
+# 배치 방법: 이 파일을 공개 저장소 tlsgusdlf33/A11-io 의
+# .github/workflows/build.yml 로 복사하면 동작한다.
+# (커넥터 권한 문제로 비공개 저장소에서 직접 올릴 수 없어 android/ci/ 에 준비해 둔다.)
+#
+# 전제:
+# - A11-io 는 공개 웹사이트(public/+gas/ 동기화)와 빌드를 함께 맡는다.
+#   sync-public 동기화는 .github 를 제외하므로 이 워크플로는 동기화에 지워지지 않는다.
+# - A11-io 의 secret A11_TOKEN 으로 비공개 tlsgusdlf33/A11 를 체크아웃하고
+#   비공개 릴리스에 올릴 수 있어야 한다. 토큰 대상·권한은 미확인이라 첫 실행에서 검증 필요.
+# - 공개 저장소에는 이 빌드 파일 하나만 두고, 소스·릴리스는 비공개에만 둔다.
+# - 실행 기록은 자동 삭제하되, 현재 실행 1개는 다음 빌드 때 삭제된다.
+name: A11 Android Build
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 주간 점검: 공개 저장소 60일 무활동 시 예약 실행이 꺼지는 것을 막는 겸용.
+    # 날짜 주석(위 '주간 점검 날짜')은 매주 갱신한다.
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: a11-android-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 비공개 A11 체크아웃
+        uses: actions/checkout@v4
+        with:
+          repository: tlsgusdlf33/A11
+          ref: main
+          token: ${{ secrets.A11_TOKEN }}
+          path: private
+
+      - name: JDK 17 설정
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle 설정
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: 단위 테스트와 빌드 (APK/AAB)
+        working-directory: private/android
+        run: |
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
+          ls -la app/build/outputs/apk/debug app/build/outputs/bundle/release
+
+      - name: 버전 파일명으로 정리
+        id: pkg
+        run: |
+          VERSION=$(grep -o 'versionName = "[^"]*"' private/android/app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+          cp private/android/app/build/outputs/apk/debug/app-debug.apk \
+             "dist/a11asset-${VERSION}-build${{ github.run_number }}-debug.apk"
+          cp private/android/app/build/outputs/bundle/release/app-release.aab \
+             "dist/a11asset-${VERSION}-build${{ github.run_number }}.aab"
+          ls -la dist
+
+      - name: 보안 검사 (비밀 값·키 파일 노출 확인)
+        run: |
+          # 소스에 비밀 패턴이 섞였는지, 빌드 파일 이름 외 흔적이 없는지 확인한다.
+          if grep -RInE --exclude=build.yml '(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' \
+               private/android private/docs 2>/dev/null; then
+            echo "::error::비밀 값으로 보이는 문자열이 발견됐습니다."
+            exit 1
+          fi
+          if find private/android -name '*.keystore' -o -name '*.jks' -o -name 'local.properties' | grep .; then
+            echo "::error::키 파일 또는 local.properties 가 저장소에 있습니다."
+            exit 1
+          fi
+          echo "보안 검사 통과"
+
+      - name: 비공개 A11 릴리스 최신본만 유지
+        env:
+          GH_TOKEN: ${{ secrets.A11_TOKEN }}
+        run: |
+          TAG="a11asset-latest"
+          # 이전 릴리스·태그 삭제 후 최신본 하나로 교체한다.
+          gh release delete "$TAG" --repo tlsgusdlf33/A11 --yes --cleanup-tag || true
+          gh release create "$TAG" dist/* \
+            --repo tlsgusdlf33/A11 \
+            --title "자산관리 A11 ${{ steps.pkg.outputs.version }} (build ${{ github.run_number }})" \
+            --notes "디버그 APK(설치 테스트용)와 미서명 AAB. Play 업로드 전 서명 설정 필요. 빌드 실행: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+      - name: 공개 실행 기록 자동 삭제 (현재 1개는 다음 빌드 때 삭제됨)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 이 워크플로의 지난 실행 기록을 지운다. 현재 실행 중인 1개는 지울 수 없어
+          # 다음 빌드 때 삭제된다.
+          gh run list --repo "${{ github.repository }}" --workflow "${{ github.workflow }}" \
+            --limit 50 --json databaseId --jq '.[].databaseId' | while read -r id; do
+            if [ "$id" != "${{ github.run_id }}" ]; then
+              gh run delete "$id" --repo "${{ github.repository }}" || true
+            fi
+          done
