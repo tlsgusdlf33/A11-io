@@ -32,6 +32,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: 비공개 A11 체크아웃
         uses: actions/checkout@v4
@@ -64,16 +65,52 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # 릴리스 전에 에뮬레이터에서 실제로 설치·실행해 화면과 입력을 검증한다.
-      # 실패하면 여기서 빌드가 실패해 릴리스가 올라가지 않는다.
-      # 스크린샷은 공개 아티팩트로 올리지 않고, 실패 시 UI 텍스트만 로그에 남긴다.
-      - name: 에뮬레이터 실행 테스트
+      # AVD 스냅샷 캐시: 매 빌드마다 시스템 이미지 다운로드·부팅을 반복하지 않는다.
+      # 캐시 키는 API 레벨·이미지 종류가 바뀌면 달라진다.
+      - name: AVD 캐시 복원
+        uses: actions/cache/restore@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api34-google_apis-x86_64
+
+      - name: AVD 스냅샷 생성 (캐시 없을 때만)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "AVD 스냅샷 생성 완료"
+
+      - name: AVD 캐시 저장
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: ${{ steps.avd-cache.outputs.cache-primary-key }}
+
+      # 릴리스 전에 에뮬레이터에서 실제로 설치·실행해 화면과 입력을 검증한다.
+      # 실패하면 여기서 빌드가 실패해 릴리스가 올라가지 않는다.
+      # 스크린샷은 공개 아티팩트로 올리지 않고, 실패 시 UI 텍스트만 로그에 남긴다.
+      - name: 에뮬레이터 실행 테스트
+        timeout-minutes: 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: bash private/android/ci/emulator-test.sh private/android/app/build/outputs/apk/debug/app-debug.apk
 
