@@ -9,15 +9,27 @@
  * 순수 계산 함수(calc*_, upcomingExpenses_)는 시트 API에 의존하지 않아 단위 테스트가 가능하다.
  */
 
-/* ---- 규칙 상수 (기준: 2024~2025년 귀속 연말정산·고향사랑기부제 일반 규칙, 변경 시 여기만 수정) ---- */
+/* ---- 규칙 상수 (기준: 조세특례제한법 제126조의2 신용카드 등 사용금액 소득공제 일반 규칙.
+ * 2025년 사용분과 2026년 사용분(자녀 한도·추가한도 합계 방식 변경)을 구분한다.
+ * 법령 개정·세부 요건에 따라 달라질 수 있어 "추정"이며, 변경 시 여기만 수정) ---- */
 const TAX_RULES = {
-  CARD_THRESHOLD_RATE: 0.25,   // 신용카드 등 사용액 공제 문턱: 총급여의 25%
-  CARD_CREDIT_RATE: 0.15,      // 신용카드 공제율 15%
-  CARD_CHECK_CASH_RATE: 0.30,  // 체크카드·현금영수증 공제율 30%
-  CARD_LIMIT_LOW_SALARY: 3000000,  // 총급여 7천만원 이하 공제 한도 300만원
-  CARD_LIMIT_HIGH_SALARY: 2500000, // 총급여 7천만원 초과 공제 한도 250만원
+  CARD_THRESHOLD_RATE: 0.25,   // 문턱: 총급여의 25% 초과분부터 공제
+  CARD_CREDIT_RATE: 0.15,      // 신용카드 15%
+  CARD_DEBIT_CASH_RATE: 0.30,  // 체크카드·현금영수증 30% (한도는 따로 없고 하나의 한도를 공유)
+  CARD_CULTURE_RATE: 0.30,     // 문화체육(도서·공연·영화·수영장·헬스장 등) 30%, 총급여 7천만원 이하만 별도 구분
+  CARD_CULTURE_HIGH_RATE: 0.15,// 총급여 7천만원 초과 시 문화체육은 별도 구분 없이 일반 사용분으로 추정(보수적 15%)
+  CARD_MARKET_RATE: 0.40,      // 전통시장 40%
+  CARD_TRANSIT_RATE: 0.40,     // 대중교통 40%
   CARD_LIMIT_SALARY_LINE: 70000000,
-  CARD_LIMIT_SALARY_RATE: 0.20,    // 한도는 총급여의 20%를 넘지 않음
+  CARD_LIMIT_SALARY_RATE: 0.20,// 기본한도는 총급여의 20%를 넘지 않음
+  // 기본한도 [자녀등 0명, 1명, 2명 이상]. 자녀 한도 확대는 2026년 사용분부터 적용되는 것으로 반영(추정).
+  CARD_BASE_LIMIT_2025: { low: [3000000, 3000000, 3000000], high: [2500000, 2500000, 2500000] },
+  CARD_BASE_LIMIT_2026: { low: [3000000, 3500000, 4000000], high: [2500000, 2750000, 3000000] },
+  // 추가한도: 기본한도 초과분 중 전통시장·대중교통(+7천만원 이하는 문화체육) 공제분만큼 추가 인정.
+  // 2025년 사용분은 항목별 각 100만원, 2026년 사용분부터 합계 300만원(7천만원 초과 200만원)으로 반영(추정).
+  CARD_EXTRA_PER_ITEM_2025: 1000000,
+  CARD_EXTRA_TOTAL_2026_LOW: 3000000,
+  CARD_EXTRA_TOTAL_2026_HIGH: 2000000,
   HOMETOWN_FULL_LIMIT: 100000,     // 고향사랑기부 10만원까지 전액 세액공제
   HOMETOWN_OVER_RATE: 0.165,       // 10만원 초과분 16.5% 세액공제
   HOMETOWN_GIFT_RATE: 0.30,        // 답례품은 기부액의 30% 한도
@@ -29,30 +41,73 @@ const clamp0_ = n => Math.max(0, num_(n));
 
 /* ================= 순수 계산 함수 ================= */
 
-/** 140: 연말정산 카드 공제 추정. 문턱(총급여 25%)은 신용카드 사용분부터 차감하는 보수적 순서로 계산. */
-function calcCardDeduction_(salary, credit, checkCash) {
-  salary = clamp0_(salary); credit = clamp0_(credit); checkCash = clamp0_(checkCash);
+/** 140: 연말정산 카드 공제 추정(추가한도·자녀 한도 포함).
+ * 입력 객체: {salary, credit, debit, cash, market, transit, culture, children, year}
+ * 각 사용액은 중복 없이 구분해 입력한다고 가정한다(전통시장·대중교통·문화체육은 해당 항목에만,
+ * 나머지 일반 사용액을 신용/체크/현금에). 문턱(총급여 25%)은 공제율이 낮은 순서
+ * (신용 15% → 체크·현금 30% → 문화체육 30% → 전통시장·대중교통 40%)로 먼저 채우는 것으로 배분한다.
+ * 구버전 호출 calcCardDeduction_(salary, credit, checkCash)도 호환된다. */
+function calcCardDeduction_(input, creditArg, checkCashArg) {
+  const inp = (input && typeof input === 'object') ? input
+    : { salary: input, credit: creditArg, debit: checkCashArg };
   const R = TAX_RULES;
+  const salary = clamp0_(inp.salary);
+  const year = Math.round(num_(inp.year)) >= 2026 ? 2026 : 2025;
+  const children = Math.min(2, Math.max(0, Math.round(num_(inp.children))));
+  const lowSalary = salary <= R.CARD_LIMIT_SALARY_LINE;
+  const cats = [
+    { key: 'credit',  label: '신용카드',   used: clamp0_(inp.credit),  rate: R.CARD_CREDIT_RATE, extra: false },
+    { key: 'debit',   label: '체크카드',   used: clamp0_(inp.debit),   rate: R.CARD_DEBIT_CASH_RATE, extra: false },
+    { key: 'cash',    label: '현금영수증', used: clamp0_(inp.cash),    rate: R.CARD_DEBIT_CASH_RATE, extra: false },
+    { key: 'culture', label: '문화체육',   used: clamp0_(inp.culture),
+      rate: lowSalary ? R.CARD_CULTURE_RATE : R.CARD_CULTURE_HIGH_RATE, extra: lowSalary },
+    { key: 'market',  label: '전통시장',   used: clamp0_(inp.market),  rate: R.CARD_MARKET_RATE, extra: true },
+    { key: 'transit', label: '대중교통',   used: clamp0_(inp.transit), rate: R.CARD_TRANSIT_RATE, extra: true },
+  ];
   const threshold = salary * R.CARD_THRESHOLD_RATE;
-  const totalUsed = credit + checkCash;
-  const overCredit = Math.max(0, credit - threshold);
-  const restThreshold = Math.max(0, threshold - credit);
-  const overCheckCash = Math.max(0, checkCash - restThreshold);
-  const rawDeduction = overCredit * R.CARD_CREDIT_RATE + overCheckCash * R.CARD_CHECK_CASH_RATE;
-  const limit = salary <= 0 ? 0
-    : Math.min(salary <= R.CARD_LIMIT_SALARY_LINE ? R.CARD_LIMIT_LOW_SALARY : R.CARD_LIMIT_HIGH_SALARY,
-               salary * R.CARD_LIMIT_SALARY_RATE);
-  const deduction = Math.min(rawDeduction, limit);
+  const totalUsed = cats.reduce((a, c) => a + c.used, 0);
+  let rest = threshold;
+  cats.forEach(c => {
+    const inThreshold = Math.min(c.used, rest);
+    rest -= inThreshold;
+    c.overUsed = c.used - inThreshold;          // 문턱 초과분
+    c.contribution = c.overUsed * c.rate;       // 항목별 공제 기여
+  });
+  const rawDeduction = cats.reduce((a, c) => a + c.contribution, 0);
+  const baseTable = year >= 2026 ? R.CARD_BASE_LIMIT_2026 : R.CARD_BASE_LIMIT_2025;
+  const baseLimit = salary <= 0 ? 0
+    : Math.min((lowSalary ? baseTable.low : baseTable.high)[children], salary * R.CARD_LIMIT_SALARY_RATE);
+  // 추가한도
+  const extraCats = cats.filter(c => c.extra);
+  const extraCap = year >= 2026
+    ? (lowSalary ? R.CARD_EXTRA_TOTAL_2026_LOW : R.CARD_EXTRA_TOTAL_2026_HIGH)
+    : extraCats.length * R.CARD_EXTRA_PER_ITEM_2025;
+  const extraEligible = year >= 2026
+    ? extraCats.reduce((a, c) => a + c.contribution, 0)
+    : extraCats.reduce((a, c) => a + Math.min(c.contribution, R.CARD_EXTRA_PER_ITEM_2025), 0);
+  const excessOverBase = Math.max(0, rawDeduction - baseLimit);
+  const extraUsed = Math.min(excessOverBase, extraEligible, extraCap);
+  const extraRoom = Math.max(0, extraCap - extraUsed); // 전통시장·대중교통 등으로 더 채울 수 있는 추가한도 잔여
+  const deduction = Math.min(rawDeduction, baseLimit + extraUsed);
   const remainToThreshold = Math.max(0, threshold - totalUsed);
-  const roomLeft = Math.max(0, limit - deduction);
-  // 12월 결제수단 추천(추정): 문턱 전이면 문턱까지는 어느 수단이든 공제 없음,
-  // 문턱을 넘긴 뒤에는 공제율이 높은 체크카드·현금영수증이 유리하다.
+  const baseRoom = Math.max(0, baseLimit - deduction); // 기본한도까지 남은 공제액
+  const roomLeft = baseRoom; // 구버전 호환
+  // 남은 한도를 채우는 데 필요한 추가 사용액(문턱 미달이면 문턱까지 금액 포함, 추정)
+  const needDebitCash = baseRoom > 0 ? remainToThreshold + baseRoom / R.CARD_DEBIT_CASH_RATE : 0;
+  const needCredit = baseRoom > 0 ? remainToThreshold + baseRoom / R.CARD_CREDIT_RATE : 0;
+  const totalRoom = baseRoom + extraRoom;
+  const needMarketTransit = totalRoom > 0 ? remainToThreshold + totalRoom / R.CARD_MARKET_RATE : 0;
   let advice;
   if (salary <= 0) advice = '총급여를 입력하면 추정해 드려요.';
-  else if (roomLeft <= 0) advice = '공제 한도를 이미 채운 것으로 추정돼요. 추가 사용의 공제 효과는 없어요.';
-  else if (remainToThreshold > 0) advice = '문턱까지 ' + won(remainToThreshold) + ' 남았어요. 문턱을 넘긴 뒤부터는 체크카드·현금영수증(30%)이 신용카드(15%)보다 유리해요(추정).';
-  else advice = '문턱을 넘겼어요. 남은 공제 여유 ' + won(roomLeft) + '는 체크카드·현금영수증으로 약 ' + won(roomLeft / R.CARD_CHECK_CASH_RATE) + ' 더 쓰면 채워지는 것으로 추정돼요.';
-  return { threshold, totalUsed, remainToThreshold, rawDeduction, limit, deduction, roomLeft, advice };
+  else if (totalRoom <= 0) advice = '기본한도와 추가한도를 모두 채운 것으로 추정돼요. 추가 사용의 공제 효과는 없어요.';
+  else if (remainToThreshold > 0) advice = '문턱까지 ' + won(remainToThreshold) + ' 남았어요. 문턱까지는 어느 수단이든 공제가 없고, 넘긴 뒤부터는 체크카드·현금영수증(30%), 전통시장·대중교통(40%)이 신용카드(15%)보다 유리해요(추정).';
+  else if (baseRoom > 0) advice = '문턱을 넘겼어요. 기본한도까지 남은 공제 ' + won(baseRoom) + '는 체크카드·현금영수증으로 약 ' + won(needDebitCash) + ', 신용카드로는 약 ' + won(needCredit) + ' 더 쓰면 채워지는 것으로 추정돼요. 전통시장·대중교통(40%)은 추가한도까지 노릴 수 있어요.';
+  else advice = '기본한도는 채웠어요. 추가한도 잔여 ' + won(extraRoom) + '는 전통시장·대중교통' + (lowSalary ? '·문화체육' : '') + ' 사용으로만 채울 수 있어요(추정).';
+  const byKey = {};
+  cats.forEach(c => { byKey[c.key] = c; });
+  return { year, children, threshold, totalUsed, remainToThreshold, categories: cats, byKey,
+    rawDeduction, baseLimit, limit: baseLimit, extraCap, extraEligible, extraUsed, extraRoom,
+    deduction, baseRoom, roomLeft, totalRoom, needDebitCash, needCredit, needMarketTransit, advice };
 }
 
 /** 144: 고향사랑기부 세액공제 + 답례품 실가치 비교(추정). */
@@ -201,21 +256,72 @@ function monthlyFixed_() {
     .reduce((s, r) => s + (r[0] ? clamp0_(r[1]) / Math.max(1, num_(r[2]) || 1) : 0), 0);
 }
 
+
+/** 기존 연말점검 시트에 140 확장 입력·결과 행이 없으면 체크리스트 앞에 추가한다.
+ * 기존 입력값은 덮어쓰지 않는다. 구버전 '체크카드·현금영수증 사용액' 행은 그대로 둔다. */
+const TAX_EXTRA_ROWS = [
+  ['체크카드 사용액(원)', 0, '올해 누적 사용액(공제율 30%, 현금영수증과 한도 공유)'],
+  ['현금영수증 사용액(원)', 0, '올해 누적 사용액(공제율 30%, 체크카드와 한도 공유)'],
+  ['전통시장 사용액(원)', 0, '공제율 40%, 추가한도 대상. 다른 항목과 중복 제외'],
+  ['대중교통 사용액(원)', 0, '공제율 40%, 추가한도 대상. 다른 항목과 중복 제외'],
+  ['문화체육 사용액(원)', 0, '도서·공연·영화·수영장·헬스장 등. 총급여 7천만원 이하만 30%·추가한도(추정)'],
+  ['자녀등 수(명)', 0, '0, 1, 2 이상은 2로 입력. 2026년 사용분부터 한도 확대(추정)'],
+  ['사용연도', 2026, '2025 또는 2026. 연도별 한도·추가한도 규칙 적용(추정)'],
+  ['항목별 공제 기여', '', '문턱 초과분×공제율(추정)'],
+  ['카드공제 기본한도', '', '자녀등 수·사용연도 반영(추정)'],
+  ['기본한도까지 남은 공제액', '', '추정'],
+  ['추가한도 사용액', '', '전통시장·대중교통 등(추정)'],
+  ['추가한도 한도', '', '추정'],
+  ['추가한도 잔여', '', '추정'],
+  ['한도 채우는 추가 사용액(체크·현금)', '', '기본한도 기준(추정)'],
+  ['한도 채우는 추가 사용액(신용)', '', '기본한도 기준(추정)'],
+  ['한도 채우는 추가 사용액(전통시장·대중교통)', '', '기본+추가한도 기준(추정)'],
+];
+function ensureTaxRows_() {
+  const sh = SpreadsheetApp.getActive().getSheetByName(FS.TAX);
+  if (!sh) return;
+  TAX_EXTRA_ROWS.forEach(row => {
+    if (labelRow_(sh, row[0])) return; // 이미 있으면 입력 보존
+    const head = labelRow_(sh, '연말 체크리스트');
+    if (head) {
+      sh.insertRowsBefore(head, 1);
+      sh.getRange(head, 1, 1, row.length).setValues([row]);
+    } else {
+      sh.appendRow(row);
+    }
+  });
+}
+
 /** 메뉴 ③: 기능 시트 5개 생성(기존 시트·입력은 보존). 초기 설정(setup)에서도 호출됨. */
 function setupFeatures() {
   ensureSheet_(FS.TAX, [
     ['항목', '값', '설명 (추정 계산, 공식 안내 확인 필요)'],
     ['총급여(원)', 50000000, '연간 총급여. 카드 공제 문턱·한도 계산용'],
-    ['신용카드 사용액(원)', 10000000, '올해 누적 사용액'],
-    ['체크카드·현금영수증 사용액(원)', 3000000, '올해 누적 사용액'],
+    ['신용카드 사용액(원)', 10000000, '올해 누적. 전통시장·대중교통·문화체육분은 아래 항목에만 넣고 중복 제외'],
+    ['체크카드 사용액(원)', 2000000, '올해 누적 사용액(공제율 30%, 현금영수증과 한도 공유)'],
+    ['현금영수증 사용액(원)', 1000000, '올해 누적 사용액(공제율 30%, 체크카드와 한도 공유)'],
+    ['전통시장 사용액(원)', 0, '공제율 40%, 추가한도 대상'],
+    ['대중교통 사용액(원)', 0, '공제율 40%, 추가한도 대상'],
+    ['문화체육 사용액(원)', 0, '도서·공연·영화·수영장·헬스장 등. 총급여 7천만원 이하만 30%·추가한도(추정)'],
+    ['자녀등 수(명)', 0, '0, 1, 2 이상은 2로 입력. 2026년 사용분부터 한도 확대(추정)'],
+    ['사용연도', 2026, '2025 또는 2026. 연도별 한도·추가한도 규칙 적용(추정)'],
     ['고향사랑기부액(원)', 100000, '올해 기부했거나 할 금액'],
     ['답례품 실가치(원)', 30000, '받을 답례품의 체감 가치(기부액 30% 한도)'],
     ['— 결과 (메뉴에서 갱신) —', '', ''],
     ['카드공제 문턱(총급여 25%)', '', ''],
     ['문턱까지 남은 금액', '', ''],
     ['예상 카드 소득공제액', '', '추정'],
-    ['카드공제 한도', '', '추정'],
-    ['남은 공제 여유', '', '추정'],
+    ['항목별 공제 기여', '', '문턱 초과분×공제율(추정)'],
+    ['카드공제 기본한도', '', '자녀등 수·사용연도 반영(추정)'],
+    ['기본한도까지 남은 공제액', '', '추정'],
+    ['추가한도 사용액', '', '전통시장·대중교통 등(추정)'],
+    ['추가한도 한도', '', '추정'],
+    ['추가한도 잔여', '', '추정'],
+    ['한도 채우는 추가 사용액(체크·현금)', '', '기본한도 기준(추정)'],
+    ['한도 채우는 추가 사용액(신용)', '', '기본한도 기준(추정)'],
+    ['한도 채우는 추가 사용액(전통시장·대중교통)', '', '기본+추가한도 기준(추정)'],
+    ['카드공제 한도', '', '기본한도와 동일(구버전 호환)'],
+    ['남은 공제 여유', '', '기본한도까지 남은 공제액(구버전 호환)'],
     ['12월 결제수단 추천', '', '추정'],
     ['고향사랑 세액공제 예상', '', '추정'],
     ['답례품 한도(기부액 30%)', '', ''],
@@ -263,6 +369,7 @@ function setupFeatures() {
     ['신용점수 변동 자료', 'N', '해당 시'],
     ['기존 대출 상환 내역', 'N', '대환 심사 시'],
   ]);
+  ensureTaxRows_();
   refreshTaxSheet_(); refreshEmergency_(); refreshLoan_(); refreshCalendar_();
 }
 
@@ -270,8 +377,21 @@ function setupFeatures() {
 function refreshTaxSheet_() {
   const sh = SpreadsheetApp.getActive().getSheetByName(FS.TAX);
   if (!sh) return null;
-  const card = calcCardDeduction_(getInput_(sh, '총급여(원)', 0),
-    getInput_(sh, '신용카드 사용액(원)', 0), getInput_(sh, '체크카드·현금영수증 사용액(원)', 0));
+  ensureTaxRows_();
+  let debit = num_(getInput_(sh, '체크카드 사용액(원)', 0));
+  const cash = num_(getInput_(sh, '현금영수증 사용액(원)', 0));
+  // 구버전 합산 행에만 입력이 있으면 그 값을 체크카드 사용액으로 이어받는다(입력 보존).
+  if (debit + cash <= 0) debit = num_(getInput_(sh, '체크카드·현금영수증 사용액(원)', 0));
+  const card = calcCardDeduction_({
+    salary: getInput_(sh, '총급여(원)', 0),
+    credit: getInput_(sh, '신용카드 사용액(원)', 0),
+    debit, cash,
+    market: getInput_(sh, '전통시장 사용액(원)', 0),
+    transit: getInput_(sh, '대중교통 사용액(원)', 0),
+    culture: getInput_(sh, '문화체육 사용액(원)', 0),
+    children: getInput_(sh, '자녀등 수(명)', 0),
+    year: getInput_(sh, '사용연도', 2026),
+  });
   const home = calcHometownDonation_(getInput_(sh, '고향사랑기부액(원)', 0), getInput_(sh, '답례품 실가치(원)', 0));
   const headRow = labelRow_(sh, '연말 체크리스트');
   let done = 0, total = 0;
@@ -285,6 +405,16 @@ function refreshTaxSheet_() {
   setResult_(sh, '카드공제 문턱(총급여 25%)', Math.round(card.threshold));
   setResult_(sh, '문턱까지 남은 금액', Math.round(card.remainToThreshold));
   setResult_(sh, '예상 카드 소득공제액', Math.round(card.deduction));
+  setResult_(sh, '항목별 공제 기여', card.categories
+    .map(c => c.label + ' ' + won(c.contribution)).join(' / '));
+  setResult_(sh, '카드공제 기본한도', Math.round(card.baseLimit));
+  setResult_(sh, '기본한도까지 남은 공제액', Math.round(card.baseRoom));
+  setResult_(sh, '추가한도 사용액', Math.round(card.extraUsed));
+  setResult_(sh, '추가한도 한도', Math.round(card.extraCap));
+  setResult_(sh, '추가한도 잔여', Math.round(card.extraRoom));
+  setResult_(sh, '한도 채우는 추가 사용액(체크·현금)', Math.round(card.needDebitCash));
+  setResult_(sh, '한도 채우는 추가 사용액(신용)', Math.round(card.needCredit));
+  setResult_(sh, '한도 채우는 추가 사용액(전통시장·대중교통)', Math.round(card.needMarketTransit));
   setResult_(sh, '카드공제 한도', Math.round(card.limit));
   setResult_(sh, '남은 공제 여유', Math.round(card.roomLeft));
   setResult_(sh, '12월 결제수단 추천', card.advice);

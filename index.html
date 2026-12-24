@@ -3,15 +3,22 @@
 <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX" crossorigin="anonymous"></script>
 <style>:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--ac:#2f6fed;--card:#f4f6fa}@media(prefers-color-scheme:dark){:root{--bg:#121417;--fg:#eee;--mut:#9aa;--card:#1d2127}}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif}main{max-width:720px;margin:auto;padding:16px}
-.c{background:var(--card);border-radius:12px;padding:16px;margin:16px 0}input{width:100%;box-sizing:border-box;padding:8px;margin:4px 0}
+.c{background:var(--card);border-radius:12px;padding:16px;margin:16px 0}input,select{width:100%;box-sizing:border-box;padding:8px;margin:4px 0}
 .btn{display:inline-block;background:var(--ac);color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none}small{color:var(--mut)}#r{font-size:22px;font-weight:700}.c p[id^=r]{font-weight:700}</style></head>
 <body><main><h1>A11 자산 플래너</h1><p>내 통장 잔고로 고정지출을 <b>몇 개월</b> 버틸 수 있을까? 설치 없이 구글 시트 + 카카오톡 알림.</p>
 <div class="c"><h2>빠른 계산</h2><label>통장 잔고 합계(원)<input id="b" type="number" value="8000000"></label>
 <label>월 고정지출 합계(원)<input id="e" type="number" value="630000"></label><p id="r"></p></div>
 <div class="c"><h2>연말정산 카드 공제 추정</h2><label>총급여(원)<input id="sal" type="number" value="50000000"></label>
 <label>신용카드 사용액(원)<input id="cc" type="number" value="10000000"></label>
-<label>체크카드·현금영수증 사용액(원)<input id="dc" type="number" value="3000000"></label><p id="rc"></p>
-<small>문턱 총급여 25%, 신용 15%·체크/현금 30%, 한도 300만/250만원 기준 추정입니다. 공식 안내를 확인하세요.</small></div>
+<label>체크카드 사용액(원)<input id="dc" type="number" value="2000000"></label>
+<label>현금영수증 사용액(원)<input id="cash" type="number" value="1000000"></label>
+<label>전통시장 사용액(원)<input id="mkt" type="number" value="0"></label>
+<label>대중교통 사용액(원)<input id="trn" type="number" value="0"></label>
+<label>문화체육 사용액(원)<input id="cul" type="number" value="0"></label>
+<label>자녀등 수<select id="kid"><option value="0">0명</option><option value="1">1명</option><option value="2">2명 이상</option></select></label>
+<label>사용연도<select id="yr"><option value="2026" selected>2026년</option><option value="2025">2025년</option></select></label>
+<p id="rc"></p>
+<small>전통시장·대중교통·문화체육분은 해당 항목에만 넣고 중복을 빼세요. 문턱 총급여 25%, 신용 15%·체크/현금 30%·문화체육 30%(총급여 7천만원 이하)·전통시장/대중교통 40%, 기본한도와 추가한도(2025년 항목별 각 100만원, 2026년 합계 300만/200만원), 2026년 자녀 한도 확대 기준 추정입니다. 체크카드와 현금영수증은 한도가 따로 없이 하나의 한도를 공유합니다. 공식 안내를 확인하세요.</small></div>
 <div class="c"><h2>고향사랑기부 실부담 추정</h2><label>기부액(원)<input id="hd" type="number" value="100000"></label>
 <label>답례품 실가치(원)<input id="hg" type="number" value="30000"></label><p id="rh"></p>
 <small>10만원까지 전액, 초과분 16.5% 세액공제, 답례품 기부액 30% 한도 기준 추정입니다.</small></div>
@@ -33,11 +40,26 @@ const f=()=>{const b=+document.getElementById('b').value,e=+document.getElementB
 document.querySelectorAll('input').forEach(i=>i.oninput=f);f();
 const W=n=>Math.round(n).toLocaleString('ko-KR')+'원',V=id=>+document.getElementById(id).value||0;
 const calcAll=()=>{
- const sal=V('sal'),cc=V('cc'),dc=V('dc'),th=sal*0.25;
- const overCc=Math.max(0,cc-th),overDc=Math.max(0,dc-Math.max(0,th-cc));
- const limit=sal<=0?0:Math.min(sal<=70000000?3000000:2500000,sal*0.2);
- const ded=Math.min(overCc*0.15+overDc*0.3,limit),remain=Math.max(0,th-cc-dc);
- document.getElementById('rc').textContent=sal<=0?'총급여를 입력하세요':`예상 소득공제 ${W(ded)} (한도 ${W(limit)})`+(remain>0?`, 문턱까지 ${W(remain)} 남음. 문턱 이후엔 체크·현금(30%)이 유리해요`:', 문턱을 넘겼어요. 체크·현금(30%)이 유리해요');
+ const sal=V('sal'),yr=V('yr')>=2026?2026:2025,kid=Math.min(2,V('kid')),low=sal<=70000000,th=sal*0.25;
+ const cats=[['신용카드',V('cc'),0.15,false],['체크카드',V('dc'),0.3,false],['현금영수증',V('cash'),0.3,false],
+  ['문화체육',V('cul'),low?0.3:0.15,low],['전통시장',V('mkt'),0.4,true],['대중교통',V('trn'),0.4,true]];
+ let rest=th,total=0;const contrib=cats.map(c=>{total+=c[1];const inT=Math.min(c[1],rest);rest-=inT;return (c[1]-inT)*c[2]});
+ const raw=contrib.reduce((a,b)=>a+b,0);
+ const baseTable=yr>=2026?(low?[3000000,3500000,4000000]:[2500000,2750000,3000000]):(low?[3000000,3000000,3000000]:[2500000,2500000,2500000]);
+ const base=sal<=0?0:Math.min(baseTable[kid],sal*0.2);
+ const extraIdx=cats.map((c,i)=>c[3]?i:-1).filter(i=>i>=0);
+ const extraCap=yr>=2026?(low?3000000:2000000):extraIdx.length*1000000;
+ const extraElig=yr>=2026?extraIdx.reduce((a,i)=>a+contrib[i],0):extraIdx.reduce((a,i)=>a+Math.min(contrib[i],1000000),0);
+ const extraUsed=Math.min(Math.max(0,raw-base),extraElig,extraCap),extraRoom=Math.max(0,extraCap-extraUsed);
+ const ded=Math.min(raw,base+extraUsed),remain=Math.max(0,th-total),baseRoom=Math.max(0,base-ded);
+ const needDc=baseRoom>0?remain+baseRoom/0.3:0,needCc=baseRoom>0?remain+baseRoom/0.15:0;
+ const needMkt=(baseRoom+extraRoom)>0?remain+(baseRoom+extraRoom)/0.4:0;
+ document.getElementById('rc').innerHTML=sal<=0?'총급여를 입력하세요':
+  `예상 소득공제 ${W(ded)} (기본한도 ${W(base)}, 추가한도 사용 ${W(extraUsed)}/${W(extraCap)})<br>`+
+  `항목별 기여: ${cats.map((c,i)=>c[0]+' '+W(contrib[i])).join(' / ')}<br>`+
+  (remain>0?`문턱까지 ${W(remain)} 남음. 문턱 이후엔 체크·현금(30%)·전통시장/대중교통(40%)이 유리해요<br>`:'문턱을 넘겼어요<br>')+
+  `기본한도까지 남은 공제 ${W(baseRoom)}, 추가한도 잔여 ${W(extraRoom)}<br>`+
+  `한도 채우는 추가 사용액: 체크·현금 약 ${W(needDc)} / 신용 약 ${W(needCc)} / 전통시장·대중교통 약 ${W(needMkt)} (추정)`;
  const hd=V('hd'),hg=Math.min(V('hg'),hd*0.3),credit=Math.min(hd,100000)+Math.max(0,hd-100000)*0.165;
  document.getElementById('rh').textContent=`세액공제 예상 ${W(credit)}, 실부담 추정 ${W(hd-credit-hg)}`;
  const target=V('ef')*V('em'),diff=V('eb')-target;
@@ -46,5 +68,5 @@ const calcAll=()=>{
  const cur=pay(V('lb'),V('lr'),V('lm')),nxt=pay(V('lb'),V('ln'),V('lm')),save=cur-nxt;
  document.getElementById('rl').textContent=`월상환 ${W(cur)} → ${W(nxt)}, 월 절감 ${W(save)}, 총 절감 추정 ${W(save*V('lm')-V('lf'))}`;
 };
-document.querySelectorAll('input').forEach(i=>i.addEventListener('input',calcAll));calcAll();
+document.querySelectorAll('input,select').forEach(i=>i.addEventListener('input',calcAll));calcAll();
 </script></body></html>
